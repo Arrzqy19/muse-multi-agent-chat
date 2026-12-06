@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Muse Holder</string>
+    <string name="app_name">Muse Multi Agent</string>
     <string name="signed_in_as">Masuk sebagai: %1$s</string>
     <string name="signed_in_none">Belum ada akun — tambah akun dulu</string>
     <string name="add_account">+ Tambah Akun</string>
@@ -45,6 +45,6 @@
     <string name="workspace_you">Anda</string>
     <string name="workspace_note">Relay bekerja lewat WebView tiap akun Muse. Kalau tampilan web Muse berubah, relay bisa gagal — aplikasi akan memberi tahu akun mana yang gagal dan kenapa.</string>
     <string name="about_title">Tentang</string>
-    <string name="about_text">Muse Holder menyimpan beberapa sesi Muse (muse.ai) di satu aplikasi. Setiap akun masuk lewat WebView dengan akun Google-nya sendiri, dan sesinya disimpan terpisah per akun di perangkat ini. Aplikasi ini bukan produk resmi Muse dan tidak memakai API login publik (tidak ada). Kredensial, token, dan cookie tidak pernah dikirim ke mana pun.</string>
+    <string name="about_text">Muse Multi Agent menyimpan beberapa sesi Muse (muse.ai) di satu aplikasi. Setiap akun masuk lewat WebView dengan akun Google-nya sendiri, dan sesinya disimpan terpisah per akun di perangkat ini. Aplikasi ini bukan produk resmi Muse dan tidak memakai API login publik (tidak ada). Kredensial, token, dan cookie tidak pernah dikirim ke mana pun.</string>
     <string name="back">Kembali</string>
 </resources>

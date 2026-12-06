@@ -107,7 +107,7 @@ fun MainScreen(
                         color = Color.White
                     )
                     Text(
-                        text = "Muse Holder",
+                        text = "Muse Multi Agent",
                         fontSize = 26.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
@@ -332,7 +332,7 @@ fun MainScreen(
             title = { Text("Tentang") },
             text = {
                 Text(
-                    "Muse Holder menyimpan beberapa sesi Muse (muse.ai) di satu aplikasi. " +
+                    "Muse Multi Agent menyimpan beberapa sesi Muse (muse.ai) di satu aplikasi. " +
                         "Setiap akun masuk lewat WebView dengan akun Google-nya sendiri, dan " +
                         "sesinya disimpan terpisah per akun di perangkat ini. Aplikasi ini " +
                         "bukan produk resmi Muse dan tidak memakai API login publik (tidak ada). " +
