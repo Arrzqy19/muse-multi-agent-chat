@@ -100,8 +100,9 @@ fun LoginScreen(
         }
 
         Text(
-            text = "Masuk dengan Google ke Muse (muse.ai). Setelah berhasil masuk, " +
-                "ketuk \"Simpan Akun Ini\" di bawah. Sesi hanya disimpan di perangkat " +
+            text = "Masuk dengan akun Google yang berbeda — halaman login dimulai " +
+                "dari awal. Setelah berhasil masuk ke Muse (muse.ai), ketuk " +
+                "\"Simpan Akun Ini\" di bawah. Sesi hanya disimpan di perangkat " +
                 "ini, tidak dikirim ke mana pun.",
             fontSize = 13.sp,
             color = OnSurfaceMuted,
@@ -136,7 +137,12 @@ fun LoginScreen(
                         }
                     }
                     webChromeClient = WebChromeClient()
-                    loadUrl(MuseDom.MUSE_HOME_URL)
+                    // Mulai dari halaman login yang bersih: hapus dulu semua
+                    // cookie WebView supaya tidak langsung masuk sebagai akun
+                    // yang sudah tersimpan, lalu baru muat Muse. Akun yang
+                    // sudah tersimpan aman (cookie-nya ada di Room, baru
+                    // diambil saat tombol "Simpan Akun Ini" ditekan).
+                    CookieHelper.clearAll { loadUrl(MuseDom.MUSE_HOME_URL) }
                     webViewRef = this
                 }
             },

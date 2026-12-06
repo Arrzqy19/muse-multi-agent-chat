@@ -67,6 +67,59 @@ object MuseDom {
         })();
     """.trimIndent()
 
+    /**
+     * JS: deteksi keadaan halaman — apakah ini chat Muse, halaman landing
+     * (sudah keluar / belum masuk), atau tidak diketahui.
+     * Hasil: {"state":"chat"|"landing"|"unknown"}
+     *
+     * Dipakai relay sebelum mengirim pesan: kalau yang tampil halaman
+     * landing ("Muse dari Meta — Dapatkan di Play Store"), berarti sesi
+     * akun sudah keluar, jadi relay berhenti dengan pesan itu — bukan
+     * dengan input_not_found yang membingungkan.
+     */
+    fun detectPageStateJs(): String = """
+        (function() {
+          var bodyText = document.body ? (document.body.innerText || '') : '';
+          var lower = bodyText.toLowerCase();
+          var inputSelectors = ${jsArray(INPUT_SELECTORS)};
+          for (var i = 0; i < inputSelectors.length; i++) {
+            var els = document.querySelectorAll(inputSelectors[i]);
+            for (var j = 0; j < els.length; j++) {
+              var el = els[j];
+              if (!el || el.disabled) continue;
+              var r = el.getBoundingClientRect();
+              if (r.width >= 50 && r.height >= 20) {
+                return JSON.stringify({state: 'chat'});
+              }
+            }
+          }
+          var landingMarkers = [
+            'dapatkan di play store',
+            'muse dari meta',
+            'download on the app store',
+            'get it on google play'
+          ];
+          for (var k = 0; k < landingMarkers.length; k++) {
+            if (lower.indexOf(landingMarkers[k]) !== -1) {
+              return JSON.stringify({state: 'landing'});
+            }
+          }
+          var btns = document.querySelectorAll('button, a');
+          for (var b = 0; b < btns.length; b++) {
+            var t = (btns[b].innerText || '').trim().toLowerCase();
+            if (t === 'masuk' || t === 'sign in' || t === 'log in' ||
+                t === 'sign in with google' || t === 'continue with google' ||
+                t === 'lanjutkan dengan google') {
+              var br = btns[b].getBoundingClientRect();
+              if (br.width > 20 && br.height > 10) {
+                return JSON.stringify({state: 'landing'});
+              }
+            }
+          }
+          return JSON.stringify({state: 'unknown'});
+        })();
+    """.trimIndent()
+
     /** JS: isi input dengan [text] lalu kirim (klik tombol kirim / tekan Enter). */
     fun sendMessageJs(text: String): String {
         val safe = jsString(text)

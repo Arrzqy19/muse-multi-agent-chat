@@ -37,7 +37,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,9 +57,12 @@ import com.nusadigital.museholder.ui.theme.GradientStart
 import com.nusadigital.museholder.ui.theme.OnSurfaceMuted
 import com.nusadigital.museholder.ui.theme.SurfaceDark
 import com.nusadigital.museholder.ui.theme.SurfaceDark2
+import com.nusadigital.museholder.viewmodel.ChatMode
 import com.nusadigital.museholder.viewmodel.RelayWebOps
 import com.nusadigital.museholder.viewmodel.WorkspaceViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -71,7 +73,7 @@ private fun formatTime(millis: Long): String {
 }
 
 /**
- * Controller WebView untuk relay: membungkus WebView asli dan menyediakan
+ * Controller WebView untuk chat/relay: membungkus WebView asli dan menyediakan
  * operasi suspend (load, eval JS, ganti cookie) yang dipakai ViewModel.
  */
 private class RelayWebController(val webView: WebView) : RelayWebOps {
@@ -88,11 +90,15 @@ private class RelayWebController(val webView: WebView) : RelayWebOps {
     }
 
     override suspend fun load(url: String) {
-        suspendCancellableCoroutine<Unit> { cont ->
-            pageFinished = {
-                if (cont.isActive) cont.resume(Unit)
+        // onPageFinished bisa tidak kunjung menyala (mis. redirect SPA);
+        // batasi 30 detik lalu lanjut — pemanggil mem-poll DOM sendiri.
+        withTimeoutOrNull(30_000) {
+            suspendCancellableCoroutine<Unit> { cont ->
+                pageFinished = {
+                    if (cont.isActive) cont.resume(Unit)
+                }
+                webView.post { webView.loadUrl(url) }
             }
-            webView.post { webView.loadUrl(url) }
         }
     }
 
@@ -112,12 +118,16 @@ private class RelayWebController(val webView: WebView) : RelayWebOps {
         }
     }
 
-    override suspend fun restoreCookies(snapshotJson: String) {
+    override suspend fun restoreCookies(snapshotJson: String): Boolean {
         suspendCancellableCoroutine<Unit> { cont ->
             CookieHelper.restore(snapshotJson) {
                 if (cont.isActive) cont.resume(Unit)
             }
         }
+        // Beri waktu cookie terpasang di WebView, lalu verifikasi bahwa
+        // cookie muse.ai benar-benar ada sebelum halaman dimuat.
+        delay(500)
+        return CookieHelper.hasMuseCookieNow()
     }
 }
 
@@ -128,16 +138,21 @@ fun WorkspaceScreen(
     onBack: () -> Unit
 ) {
     val accounts by viewModel.accounts.collectAsState()
+    val mode by viewModel.mode.collectAsState()
     val running by viewModel.running.collectAsState()
     val status by viewModel.status.collectAsState()
     val messages by viewModel.sessionMessages().collectAsState()
+    val selectedDirectId by viewModel.selectedDirectAccountId.collectAsState()
+    val directBusy by viewModel.directBusy.collectAsState()
 
     val signedIn = accounts.filter { it.signedIn }
     var pickedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var topic by remember { mutableStateOf("") }
+    var directText by remember { mutableStateOf("") }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
+
+    val selectedDirect = signedIn.firstOrNull { it.id == selectedDirectId }
 
     // Pasang WebView ops ke ViewModel begitu WebView siap.
     LaunchedEffect(webViewRef) {
@@ -180,7 +195,7 @@ fun WorkspaceScreen(
             )
         }
 
-        // WebView pratinjau (sesi Muse yang sedang dipakai relay).
+        // WebView pratinjau (sesi Muse yang sedang dipakai).
         AndroidView(
             factory = { ctx ->
                 WebView(ctx).apply {
@@ -203,19 +218,51 @@ fun WorkspaceScreen(
             },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(220.dp)
+                .height(150.dp)
                 .padding(horizontal = 12.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(SurfaceDark)
         )
 
+        // Pilihan mode: chat langsung / obrolan otomatis.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(
+                selected = mode == ChatMode.DIRECT,
+                onClick = { viewModel.setMode(ChatMode.DIRECT) },
+                label = { Text("Chat Langsung") },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = GradientStart,
+                    selectedLabelColor = Color.White,
+                    containerColor = SurfaceDark2,
+                    labelColor = Color.White
+                )
+            )
+            FilterChip(
+                selected = mode == ChatMode.RELAY,
+                onClick = { viewModel.setMode(ChatMode.RELAY) },
+                label = { Text("Obrolan Otomatis") },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = GradientStart,
+                    selectedLabelColor = Color.White,
+                    containerColor = SurfaceDark2,
+                    labelColor = Color.White
+                )
+            )
+        }
+
         // Pemilih akun.
         Text(
-            text = "Pilih akun (minimal 2)",
+            text = if (mode == ChatMode.DIRECT) "Pilih Muse yang mau diberi tugas"
+            else "Pilih akun (minimal 2)",
             fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
             color = Color.White,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
         )
         Row(
             modifier = Modifier
@@ -231,11 +278,20 @@ fun WorkspaceScreen(
                 )
             } else {
                 signedIn.forEach { acc ->
-                    val selected = pickedIds.contains(acc.id)
+                    val selected = if (mode == ChatMode.DIRECT) {
+                        selectedDirectId == acc.id
+                    } else {
+                        pickedIds.contains(acc.id)
+                    }
                     FilterChip(
                         selected = selected,
                         onClick = {
-                            pickedIds = if (selected) pickedIds - acc.id else pickedIds + acc.id
+                            if (mode == ChatMode.DIRECT) {
+                                viewModel.openDirectChat(acc)
+                            } else {
+                                pickedIds = if (selected) pickedIds - acc.id
+                                else pickedIds + acc.id
+                            }
                         },
                         label = { Text(acc.label) },
                         colors = FilterChipDefaults.filterChipColors(
@@ -249,50 +305,42 @@ fun WorkspaceScreen(
             }
         }
 
-        // Topik + tombol mulai/berhenti.
-        OutlinedTextField(
-            value = topic,
-            onValueChange = { topic = it },
-            label = { Text("Topik / pesan pertama") },
-            placeholder = { Text("Contoh: Diskusikan ide konten untuk channel YouTube…") },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            singleLine = false,
-            maxLines = 3
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Button(
-                onClick = {
-                    val picked = signedIn.filter { pickedIds.contains(it.id) }
-                    viewModel.startRelay(topic, picked)
-                },
-                enabled = !running,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = GradientStart,
-                    contentColor = Color.White
-                ),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.weight(1f)
+        // Header chat ala WA: nama + avatar Muse yang sedang diajak bicara.
+        if (mode == ChatMode.DIRECT && selectedDirect != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Mulai Obrolan", fontWeight = FontWeight.Bold)
-            }
-            Button(
-                onClick = { viewModel.stopRelay() },
-                enabled = running,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = DangerBg,
-                    contentColor = DangerRed
-                ),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Text("Berhenti")
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color(selectedDirect.color)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = selectedDirect.label.firstOrNull()?.uppercase() ?: "?",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column {
+                    Text(
+                        text = selectedDirect.label,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Text(
+                        text = selectedDirect.email,
+                        fontSize = 12.sp,
+                        color = OnSurfaceMuted
+                    )
+                }
             }
         }
 
@@ -300,12 +348,17 @@ fun WorkspaceScreen(
             Text(
                 text = status,
                 fontSize = 13.sp,
-                color = if (status.startsWith("Relay berhenti")) DangerRed else ActiveGreen,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                color = if (status.startsWith("Relay berhenti") ||
+                    status.contains("tidak bisa") ||
+                    status.contains("Tidak menemukan") ||
+                    status.contains("Tidak ada balasan") ||
+                    status.contains("sudah keluar")
+                ) DangerRed else ActiveGreen,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
             )
         }
 
-        // Log percakapan.
+        // Log percakapan ala WhatsApp.
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -317,7 +370,11 @@ fun WorkspaceScreen(
             if (messages.isEmpty()) {
                 item {
                     Text(
-                        text = "Belum ada percakapan. Pilih akun, tulis topik, lalu ketuk \"Mulai Obrolan\".",
+                        text = if (mode == ChatMode.DIRECT) {
+                            "Pilih Muse di atas, lalu tulis tugas di bawah dan kirim."
+                        } else {
+                            "Pilih minimal 2 akun, tulis topik, lalu ketuk \"Mulai Obrolan\"."
+                        },
                         fontSize = 13.sp,
                         color = OnSurfaceMuted,
                         modifier = Modifier.padding(8.dp)
@@ -325,26 +382,132 @@ fun WorkspaceScreen(
                 }
             } else {
                 items(messages, key = { it.id }) { msg ->
-                    RelayMessageRow(msg)
+                    RelayMessageRow(msg, accounts)
+                }
+            }
+        }
+
+        // Bar bawah: input chat langsung (ala WA) atau kontrol relay.
+        if (mode == ChatMode.DIRECT) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = directText,
+                    onValueChange = { directText = it },
+                    placeholder = { Text("Tulis tugas untuk Muse…") },
+                    modifier = Modifier.weight(1f),
+                    singleLine = false,
+                    maxLines = 4,
+                    shape = RoundedCornerShape(24.dp)
+                )
+                Button(
+                    onClick = {
+                        val text = directText
+                        directText = ""
+                        viewModel.sendDirectMessage(text)
+                    },
+                    enabled = selectedDirect != null && !directBusy && directText.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = GradientStart,
+                        contentColor = Color.White,
+                        disabledContainerColor = SurfaceDark2,
+                        disabledContentColor = OnSurfaceMuted
+                    ),
+                    shape = CircleShape,
+                    modifier = Modifier.size(48.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
+                ) {
+                    Text(text = "➤", fontSize = 20.sp)
+                }
+            }
+        } else {
+            OutlinedTextField(
+                value = topic,
+                onValueChange = { topic = it },
+                label = { Text("Topik / pesan pertama") },
+                placeholder = { Text("Contoh: Diskusikan ide konten untuk channel YouTube…") },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                singleLine = false,
+                maxLines = 3
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = {
+                        val picked = signedIn.filter { pickedIds.contains(it.id) }
+                        viewModel.startRelay(topic, picked)
+                    },
+                    enabled = !running,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = GradientStart,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Mulai Obrolan", fontWeight = FontWeight.Bold)
+                }
+                Button(
+                    onClick = { viewModel.stopRelay() },
+                    enabled = running,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = DangerBg,
+                        contentColor = DangerRed
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Berhenti")
                 }
             }
         }
 
         Text(
-            text = "Relay bekerja lewat WebView tiap akun Muse. Kalau tampilan web Muse " +
-                "berubah, relay bisa gagal — aplikasi akan memberi tahu akun mana yang " +
-                "gagal dan kenapa.",
+            text = "Pesan dikirim lewat WebView sesi Muse akun itu. Kalau tampilan " +
+                "web Muse berubah, pengiriman bisa gagal — aplikasi akan memberi " +
+                "tahu akun mana yang gagal dan kenapa.",
             fontSize = 11.sp,
             color = OnSurfaceMuted,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
         )
     }
 }
 
+/** Satu gelembung pesan ala WhatsApp. */
 @Composable
-private fun RelayMessageRow(msg: RelayMessage) {
+private fun RelayMessageRow(msg: RelayMessage, accounts: List<Account>) {
     val isUser = msg.kind == "USER"
     val isSystem = msg.kind == "SYSTEM"
+    if (isSystem) {
+        // Pesan sistem: kecil, di tengah.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = msg.content,
+                fontSize = 12.sp,
+                color = DangerRed,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(DangerBg)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            )
+        }
+        return
+    }
+    val account = accounts.firstOrNull { it.id == msg.accountId }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
@@ -354,7 +517,9 @@ private fun RelayMessageRow(msg: RelayMessage) {
                 modifier = Modifier
                     .size(34.dp)
                     .clip(CircleShape)
-                    .background(if (isSystem) Color.Gray else GradientStart),
+                    .background(
+                        if (account != null) Color(account.color) else GradientStart
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -369,27 +534,37 @@ private fun RelayMessageRow(msg: RelayMessage) {
         Column(
             modifier = Modifier
                 .weight(1f, fill = false)
-                .clip(RoundedCornerShape(14.dp))
-                .background(
-                    when {
-                        isUser -> GradientStart
-                        isSystem -> DangerBg
-                        else -> SurfaceDark
-                    }
+                .clip(
+                    RoundedCornerShape(
+                        topStart = 14.dp,
+                        topEnd = 14.dp,
+                        bottomStart = if (isUser) 14.dp else 4.dp,
+                        bottomEnd = if (isUser) 4.dp else 14.dp
+                    )
                 )
+                .background(if (isUser) GradientStart else SurfaceDark)
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
-            Text(
-                text = "${msg.senderLabel} • ${formatTime(msg.timestamp)}",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (isUser) Color(0xFFE0D4FF) else OnSurfaceMuted
-            )
-            Spacer(modifier = Modifier.height(2.dp))
+            if (!isUser) {
+                Text(
+                    text = msg.senderLabel,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = GradientStart
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+            }
             Text(
                 text = msg.content,
                 fontSize = 14.sp,
                 color = Color.White
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = formatTime(msg.timestamp),
+                fontSize = 10.sp,
+                color = if (isUser) Color(0xFFE0D4FF) else OnSurfaceMuted,
+                modifier = Modifier.align(Alignment.End)
             )
         }
     }

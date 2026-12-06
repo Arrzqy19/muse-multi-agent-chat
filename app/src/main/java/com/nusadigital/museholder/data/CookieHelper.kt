@@ -65,7 +65,17 @@ object CookieHelper {
         }
     }
 
-    /** Hapus semua cookie, lalu pulihkan cookie dari snapshot. */
+    /**
+     * Hapus semua cookie, lalu pulihkan cookie dari snapshot.
+     *
+     * PENTING: satu string cookie dari getCookie() berbentuk
+     * "a=b; c=d; e=f". CookieManager.setCookie() hanya menerima SATU
+     * pasangan name=value per panggilan — pasangan setelah ';' pertama
+     * akan dianggap atribut dan HILANG. Karena itu string harus dipisah
+     * per pasangan dan di-set satu per satu, kalau tidak sesi Muse
+     * (yang cookie-nya bukan pasangan pertama) tidak akan pulih dan
+     * halaman yang terbuka jadi halaman landing (belum masuk).
+     */
     fun restore(snapshotJson: String, onDone: () -> Unit = {}) {
         val cm = CookieManager.getInstance()
         cm.removeAllCookies {
@@ -75,10 +85,11 @@ object CookieHelper {
                     val obj = arr.getJSONObject(i)
                     val url = obj.optString("url", "")
                     val cookie = obj.optString("cookie", "")
-                    if (url.isNotBlank() && cookie.isNotBlank()) {
-                        // Satu string cookie bisa berisi beberapa pasangan
-                        // "a=b; c=d" — setCookie menerima format itu.
-                        cm.setCookie(url, cookie)
+                    if (url.isBlank() || cookie.isBlank()) continue
+                    for (pair in cookie.split(";")) {
+                        val trimmed = pair.trim()
+                        if (trimmed.isEmpty() || !trimmed.contains("=")) continue
+                        cm.setCookie(url, trimmed)
                     }
                 }
             } catch (_: Exception) {
@@ -86,6 +97,16 @@ object CookieHelper {
             }
             cm.flush()
             onDone()
+        }
+    }
+
+    /** Apakah saat ini ada cookie muse.ai di CookieManager. */
+    fun hasMuseCookieNow(): Boolean {
+        return try {
+            val raw = CookieManager.getInstance().getCookie("https://muse.ai")
+            !raw.isNullOrBlank()
+        } catch (_: Exception) {
+            false
         }
     }
 

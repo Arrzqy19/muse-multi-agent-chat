@@ -39,6 +39,10 @@ interface RelayDao {
     @Insert
     suspend fun insertSession(session: RelaySession): Long
 
+    /** Cari sesi berdasarkan topik (dipakai chat langsung: "langsung:<accountId>"). */
+    @Query("SELECT * FROM relay_sessions WHERE topic = :topic ORDER BY createdAt DESC LIMIT 1")
+    suspend fun getSessionByTopic(topic: String): RelaySession?
+
     @Query("SELECT * FROM relay_sessions ORDER BY createdAt DESC")
     fun observeSessions(): Flow<List<RelaySession>>
 
