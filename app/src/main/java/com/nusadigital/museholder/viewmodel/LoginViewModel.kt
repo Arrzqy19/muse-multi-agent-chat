@@ -1,6 +1,7 @@
 package com.nusadigital.museholder.viewmodel
 
 import android.app.Application
+import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.nusadigital.museholder.data.Account
