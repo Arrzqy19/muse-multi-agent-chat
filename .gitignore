@@ -1,0 +1,28 @@
+# Gradle
+.gradle/
+build/
+**/build/
+local.properties
+
+# Android Studio
+.idea/
+*.iml
+*.iws
+*.ipr
+.DS_Store
+
+# Keystore / signing (never commit keys)
+*.jks
+*.keystore
+keystore.properties
+
+# Secrets / credentials (never commit)
+*.pem
+*.key
+local.properties
+**/secrets.*
+
+# OS
+Thumbs.db
+ehthumbs.db
+Desktop.ini
